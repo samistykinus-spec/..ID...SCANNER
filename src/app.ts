@@ -191,13 +191,21 @@ async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
       ...options.headers,
     },
   });
-  const payload: unknown = await response.json().catch(() => ({}));
+  let payload: unknown;
+  try {
+    payload = await response.json();
+  } catch {
+    throw Object.assign(
+      new Error(`The server returned an invalid response for ${path} (HTTP ${response.status}).`),
+      { status: response.status },
+    );
+  }
   if (!response.ok) {
     if (response.status === 401 && path !== "/api/login" && path !== "/api/password") showLogin();
     const message = typeof payload === "object" && payload !== null && "error" in payload &&
       typeof payload.error === "string"
       ? payload.error
-      : "Something went wrong. Please try again.";
+      : `The request to ${path} failed (HTTP ${response.status}).`;
     throw Object.assign(new Error(message), { status: response.status });
   }
   return payload as T;

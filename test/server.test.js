@@ -86,6 +86,10 @@ test("operator login protects records and repeated scans alternate attendance", 
   for (const asset of ["/", "/app.js", "/vendor/tesseract.min.js", "/vendor/worker.min.js", "/vendor/tesseract-core/tesseract-core.wasm.js"]) {
     const response = await fetch(`${baseUrl}${asset}`);
     assert.equal(response.status, 200, `${asset} should be served locally`);
+    if (asset === "/app.js") {
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.match(await response.text(), /invalid response for \$\{path\}/u);
+    }
   }
   const homepage = await fetch(baseUrl);
   assert.match(await homepage.text(), /<script type="module" src="\/app\.js"><\/script>/u);

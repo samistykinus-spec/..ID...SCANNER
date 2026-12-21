@@ -622,7 +622,11 @@ function staticAsset(pathname: string): Asset | null {
   const knownFile = knownPublicFiles.get(pathname);
   if (knownFile) {
     const [file, contentType] = knownFile;
-    return { path: join(publicRoot, file), contentType };
+    return {
+      path: join(publicRoot, file),
+      contentType,
+      ...(file === "app.js" ? { cacheControl: "no-store" } : {}),
+    };
   }
   if (pathname === "/vendor/tesseract.min.js") {
     return { path: join(root, "node_modules/tesseract.js/dist/tesseract.min.js"), contentType: "text/javascript; charset=utf-8" };
