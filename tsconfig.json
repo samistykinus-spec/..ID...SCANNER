@@ -10,5 +10,5 @@
     "rewriteRelativeImportExtensions": true,
     "noEmit": true
   },
-  "include": ["server.ts", "src/app.ts"]
+  "include": ["server.ts", "src/app.ts", "api/**/*.ts"]
 }

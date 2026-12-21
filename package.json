@@ -3,17 +3,22 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "start": "npm run build && node server.ts",
     "build": "npm run build:client && tsc --noEmit",
-    "build:client": "tsc --project tsconfig.client.json",
+    "build:client": "tsc --project tsconfig.client.json && node scripts/copy-public-assets.js",
     "test": "npm run build && node --test"
   },
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.2",
     "@tesseract.js-data/eng": "^1.0.0",
     "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^26.6.12",
     "typescript": "^7.1.2"
   }

@@ -9,7 +9,6 @@ COPY . .
 RUN npm run build
 
 ENV NODE_ENV=production
-ENV DB_PATH=/var/data/attendance.sqlite
 
 EXPOSE 3000
 
