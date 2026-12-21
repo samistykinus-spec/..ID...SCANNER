@@ -24,6 +24,10 @@ The SQLite database is created at `data/attendance.sqlite` by default. Change it
 
 Deploy this app on one server for multiple devices to share the same SQLite attendance log. Put it behind an HTTPS reverse proxy, set `NODE_ENV=production` so session cookies are marked `Secure`, and keep the SQLite file and encryption key in protected persistent storage. Do not expose the app over public plain HTTP.
 
+Vercel static hosting cannot run this app's API: the UI and `/api/*` routes are served by the same Node process. For a container-capable Node host, build from the included `Dockerfile`, mount a persistent volume at `/var/data`, and expose the port supplied through `PORT`. Configure `APP_ENCRYPTION_KEY` and `OPERATOR_PASSWORD` as host secrets; the latter is only used when initializing a new database. Point the site's domain to this Node service rather than the Vercel static deployment.
+
+For Render, connect this repository as a Blueprint using [`render.yaml`](./render.yaml). Set the prompted `OPERATOR_PASSWORD` to a unique password of at least 12 characters; Render generates the encryption key and provisions persistent storage. After deployment, use the Render service URL (or move your custom domain to it), not the Vercel static-site URL.
+
 This starter uses one shared operator password, not individual accounts or role-based access. OCR is best-effort: Kenyan ID layouts and image quality vary, so operators must check every extracted value and confirm the indicated front/back side against the card. A stale preview is rejected if another scan changes the person's status before saving. The attendance log shows the latest 500 visits, pairing each arrival with its next departure; an open visit has a blank exit time until the back-side scan is recorded. The dashboard shows up to 500 currently present people, while summary totals include all attendance scans.
 
 ## Tests

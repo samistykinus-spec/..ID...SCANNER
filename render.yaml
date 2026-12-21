@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: attendance-desk
+    runtime: docker
+    plan: 0.5c-512mb
+    healthCheckPath: /
+    disk:
+      name: attendance-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENCRYPTION_KEY
+        generateValue: true
+      - key: OPERATOR_PASSWORD
+        sync: false
+      - key: DB_PATH
+        value: /var/data/attendance.sqlite
+      - key: NODE_ENV
+        value: production
