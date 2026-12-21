@@ -1,0 +1,20 @@
+{
+  "name": "kenya-id-attendance",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "npm run build && node server.ts",
+    "build": "npm run build:client && tsc --noEmit",
+    "build:client": "tsc --project tsconfig.client.json",
+    "test": "npm run build && node --test"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
+  }
+}
