@@ -1,4 +1,5 @@
 import type {} from "tesseract.js";
+import { detectCardSide, extractIdNumber, extractName } from "./id-ocr.ts";
 
 declare global {
   interface Window {
@@ -92,6 +93,7 @@ const elementTypes = {
   "camera-loading": HTMLDivElement,
   "scan-progress": HTMLSpanElement,
   "camera-error": HTMLParagraphElement,
+  "detected-side-label": HTMLParagraphElement,
   "review-form": HTMLFormElement,
   "image-input": HTMLInputElement,
   "events-body": HTMLTableSectionElement,
@@ -168,6 +170,7 @@ let worker: OcrWorker | undefined;
 let workerPromise: Promise<OcrWorker> | undefined;
 let cameraStream: MediaStream | undefined;
 let scanAudioContext: AudioContext | undefined;
+let detectedCardSide: PhotoSide | undefined;
 let visits: AttendanceVisit[] = [];
 let presentPeople: PresentPerson[] = [];
 let pendingPhoto: Blob | undefined;
@@ -392,68 +395,20 @@ async function toggleCamera() {
   }
 }
 
-function extractIdNumber(text: string): string {
-  const lines = text.toUpperCase().replace(/[^\w\s:.-]/gu, " ").split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
-  const idLabel = /\b(?:ID\s*(?:NO\.?|N0\.?|NUMBER)|IDENTITY\s*(?:NO\.?|N0\.?|NUMBER)|NATIONAL\s*ID|SERIAL\s*(?:NO\.?|N0\.?|NUMBER))\b/u;
-  const normalizeDigits = (value: string): string => value
-    .replace(/[OQ|]/gu, "0")
-    .replace(/[IL!]/gu, "1")
-    .replace(/S/gu, "5")
-    .replace(/B/gu, "8")
-    .replace(/[^0-9]/gu, "");
-  for (let index = 0; index < lines.length; index += 1) {
-    if (idLabel.test(lines[index])) {
-      const region = [lines[index], lines[index + 1] ?? "", lines[index + 2] ?? ""].join(" ");
-      const candidates = region.match(/[A-Z0-9][A-Z0-9\s-]{5,11}[A-Z0-9]/gu) ?? [];
-      for (const candidate of candidates) {
-        const digits = normalizeDigits(candidate);
-        if (/^\d{6,12}$/u.test(digits)) return digits;
-      }
-    }
+function renderDetectedCardSide(expectedAction?: AttendanceAction) {
+  const sideLabel = getElement("detected-side-label");
+  if (!detectedCardSide) {
+    const expectedSide = expectedAction === "OUT" ? "back" : expectedAction === "IN" ? "front" : undefined;
+    sideLabel.textContent = expectedSide
+      ? `Could not identify the side from text. This scan expects the ${expectedSide}; check the card manually.`
+      : "Could not identify the card side from text. Check it manually.";
+    return;
   }
-  const candidates = text.toUpperCase().match(/\b[A-Z0-9][A-Z0-9\s-]{5,11}[A-Z0-9]\b/gu) ?? [];
-  for (const candidate of candidates) {
-    const digits = normalizeDigits(candidate);
-    if (/^\d{7,9}$/u.test(digits)) return digits;
-  }
-  return "";
-}
-
-function cleanName(value: string): string {
-  const candidate = value
-    .replace(/^[\s:;|,.-]+|[\s:;|,.-]+$/gu, "")
-    .replace(/\s+/gu, " ")
-    .trim();
-  if (candidate.length < 3 || candidate.length > 100 || /\d/u.test(candidate)) return "";
-  const ignored = /\b(?:REPUBLIC|KENYA|IDENTITY|NATIONAL|CARD|SERIAL|NUMBER|SEX|DATE|BIRTH|DISTRICT|TRIBE|CLAN|SIGNATURE|HOLDER|CITIZEN|MALE|FEMALE)\b/u;
-  if (ignored.test(candidate)) return "";
-  return candidate.split(" ").map((word) => word.length > 1
-    ? `${word[0]}${word.slice(1).toLowerCase()}`
-    : word).join(" ");
-}
-
-function extractName(text: string): string {
-  const lines = text.toUpperCase().split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
-  const parts: string[] = [];
-  const nameLabel = /^(?:(?:FULL|GIVEN|OTHER|FIRST|FAMILY)\s+)?(?:NAME|NAMES)(?:\s+OF\s+(?:HOLDER|CARDHOLDER))?|^(?:SURNAME|FAMILY\s+NAME|GIVEN\s+NAME)\b/u;
-  for (let index = 0; index < lines.length; index += 1) {
-    const match = lines[index].match(/^((?:(?:FULL|GIVEN|OTHER|FIRST|FAMILY)\s+)?(?:NAME|NAMES)(?:\s+OF\s+(?:HOLDER|CARDHOLDER))?|SURNAME|FAMILY\s+NAME|GIVEN\s+NAME)\s*[:\-]?\s*(.*)$/u);
-    if (match) {
-      const value = cleanName(match[2]);
-      const next = cleanName(lines[index + 1] ?? "");
-      if (value) parts.push(value);
-      else if (next && nameLabel.test(lines[index])) parts.push(next);
-    }
-  }
-  if (parts.length) return [...new Set(parts)].join(" ");
-
-  const excluded = /\b(?:REPUBLIC|KENYA|IDENTITY|NATIONAL|CARD|SERIAL|NUMBER|SEX|DATE|BIRTH|DISTRICT|TRIBE|CLAN|SIGNATURE|HOLDER|CITIZEN|MALE|FEMALE)\b/u;
-  for (const line of lines) {
-    if (!/\b[A-Z]{2,}\b/u.test(line) || /\d/u.test(line) || excluded.test(line)) continue;
-    const name = cleanName(line);
-    if (name && name.split(" ").length >= 2 && name.split(" ").length <= 5) return name;
-  }
-  return "";
+  const detectedSide = detectedCardSide === "FRONT" ? "front" : "back";
+  const expectedSide = expectedAction === "OUT" ? "back" : expectedAction === "IN" ? "front" : undefined;
+  sideLabel.textContent = expectedSide && expectedSide !== detectedSide
+    ? `Text suggests the ${detectedSide}, but this scan expects the ${expectedSide}. Check the card side before recording.`
+    : `Text suggests the ${detectedSide}. Verify it against the card before recording.`;
 }
 
 function updateExpectedSide(action: AttendanceAction) {
@@ -488,6 +443,7 @@ async function updateScanPreview() {
     if (sequence !== previewSequence) return;
     previewAction = result.nextAction;
     updateExpectedSide(result.nextAction);
+    renderDetectedCardSide(result.nextAction);
     if (result.name && (result.nextAction === "OUT" || !getElement("owner-name").value.trim())) {
       getElement("owner-name").value = result.name;
     }
@@ -584,6 +540,7 @@ async function prepareOcrImage(image: Blob): Promise<Blob> {
 async function readCard(image: Blob) {
   cameraError.textContent = "";
   primeScanAudio();
+  detectedCardSide = undefined;
   reviewForm.hidden = true;
   pendingPhoto = undefined;
   setLoading(true);
@@ -591,11 +548,12 @@ async function readCard(image: Blob) {
     pendingPhoto = await compressPhoto(image);
     const reader = await getOcrWorker();
     const ocrImage = await prepareOcrImage(pendingPhoto);
-    let result = await reader.recognize(ocrImage, {
+    const result = await reader.recognize(ocrImage, {
       tessedit_pageseg_mode: "6",
       preserve_interword_spaces: "1",
       tessedit_do_invert: "0",
     });
+    let recognizedText = result.data.text;
     let idNumber = extractIdNumber(result.data.text);
     let name = extractName(result.data.text);
     if (!idNumber || !name) {
@@ -604,10 +562,12 @@ async function readCard(image: Blob) {
         preserve_interword_spaces: "1",
         tessedit_do_invert: "0",
       });
-      result = sparseResult;
+      recognizedText = `${recognizedText}\n${sparseResult.data.text}`;
       idNumber = extractIdNumber(sparseResult.data.text) || idNumber;
       name = extractName(sparseResult.data.text) || name;
     }
+    detectedCardSide = detectCardSide(recognizedText);
+    renderDetectedCardSide();
     getElement("owner-name").value = name;
     getElement("id-number").value = idNumber;
     presentSearch.value = "";
@@ -620,6 +580,7 @@ async function readCard(image: Blob) {
       getElement("expected-side-label").textContent = "select a person or enter an ID number";
       getElement("confirm-side-label").textContent = "front or back";
       getElement("next-action-label").textContent = "Choose a present person or enter a readable ID number.";
+      renderDetectedCardSide();
     }
     reviewForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
     getElement("owner-name").focus({ preventScroll: true });

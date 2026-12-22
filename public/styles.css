@@ -206,7 +206,7 @@ label { display: block; color: #43516a; font-size: 12px; font-weight: 700; }
 .step-badge { padding: 6px 9px; border-radius: 999px; background: #f8e9df; color: var(--blue-dark); font-size: 10px; font-weight: 700; }
 .step-badge span { color: #9aa9d0; font-weight: 500; }
 .section-description { margin: 11px 0 15px; color: #718078; font-size: 11px; line-height: 1.7; }
-.camera-stage { position: relative; min-height: 224px; overflow: hidden; display: grid; place-items: center; border: 1px dashed #b6c6b8; border-radius: 13px; background: #eef1e6; }
+.camera-stage { position: relative; aspect-ratio: 16 / 9; min-height: 224px; overflow: hidden; display: grid; place-items: center; border: 1px dashed #b6c6b8; border-radius: 13px; background: #eef1e6; }
 .camera-placeholder { display: flex; flex-direction: column; align-items: center; padding: 25px 12px; text-align: center; }
 .camera-icon { width: 45px; height: 45px; display: grid; place-items: center; margin-bottom: 10px; border-radius: 15px 15px 15px 5px; background: #dce7d7; }
 .camera-icon svg { width: 23px; height: 23px; fill: var(--blue); }
@@ -235,6 +235,7 @@ label { display: block; color: #43516a; font-size: 12px; font-weight: 700; }
 .expected-side { display: flex; align-items: center; gap: 9px; margin: 12px 0; padding: 11px; border: 1px solid #e6d6a9; border-radius: 9px; background: #fbf5df; color: #68705c; font-size: 10px; }
 .expected-side strong { color: #3d5fc1; }
 .expected-side-icon { color: var(--blue); font-size: 16px; }
+.side-detection { margin: 0 0 12px; color: #68705c; font-size: 10px; line-height: 1.5; }
 .side-confirm { display: flex !important; align-items: center; gap: 8px; color: #58677d !important; line-height: 1.5; }
 .side-confirm input { flex: 0 0 15px; width: 15px; height: 15px; margin: 0; accent-color: var(--blue); }
 .side-confirm strong { color: var(--ink); }
