@@ -22,7 +22,7 @@ type AttendanceAction = "IN" | "OUT";
 type PhotoSide = "FRONT" | "BACK";
 
 interface OcrWorker {
-  recognize(image: Blob): Promise<{ data: { text: string } }>;
+  recognize(image: Blob, options?: Record<string, string>): Promise<{ data: { text: string } }>;
   terminate(): Promise<unknown>;
 }
 
@@ -85,6 +85,7 @@ const elementTypes = {
   "logout-button": HTMLButtonElement,
   "start-camera-button": HTMLButtonElement,
   "capture-button": HTMLButtonElement,
+  "camera-stage": HTMLDivElement,
   "camera-video": HTMLVideoElement,
   "camera-placeholder": HTMLDivElement,
   "camera-frame": HTMLDivElement,
@@ -164,7 +165,9 @@ const passwordChangeForm = getElement("password-change-form");
 const passwordChangeMessage = getElement("password-change-message");
 
 let worker: OcrWorker | undefined;
+let workerPromise: Promise<OcrWorker> | undefined;
 let cameraStream: MediaStream | undefined;
+let scanAudioContext: AudioContext | undefined;
 let visits: AttendanceVisit[] = [];
 let presentPeople: PresentPerson[] = [];
 let pendingPhoto: Blob | undefined;
@@ -238,6 +241,7 @@ function showLogin() {
   getElement("login-message").textContent = "";
   worker?.terminate();
   worker = undefined;
+  workerPromise = undefined;
 }
 
 function showWorkspace() {
@@ -248,6 +252,9 @@ function showWorkspace() {
   getElement("current-date").textContent = new Intl.DateTimeFormat(undefined, {
     weekday: "short", year: "numeric", month: "short", day: "numeric",
   }).format(new Date());
+  void getOcrWorker().catch((error: unknown) => {
+    cameraError.textContent = errorMessage(error, "The on-device text reader could not be prepared.");
+  });
 }
 
 function showToast(message: string) {
@@ -255,6 +262,53 @@ function showToast(message: string) {
   toast.classList.add("visible");
   clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => toast.classList.remove("visible"), 3800);
+}
+
+function primeScanAudio() {
+  if (!("AudioContext" in window)) {
+    cameraError.textContent = "Audio cues are not supported by this browser. Scan results will still appear on screen.";
+    return;
+  }
+  try {
+    scanAudioContext ??= new AudioContext();
+    if (scanAudioContext.state !== "running") {
+      void scanAudioContext.resume().catch((error: unknown) => {
+        cameraError.textContent = `Audio cue unavailable: ${errorMessage(error, "check browser sound settings.")}`;
+      });
+    }
+  } catch (error) {
+    cameraError.textContent = `Audio cue unavailable: ${errorMessage(error, "check browser sound settings.")}`;
+  }
+}
+
+function playScanCue(success: boolean) {
+  const context = scanAudioContext;
+  if (!context) return;
+  const play = () => {
+    const notes = success ? [660, 880] : [330, 220];
+    const start = context.currentTime;
+    notes.forEach((frequency, index) => {
+      const toneStart = start + index * 0.14;
+      const oscillator = context.createOscillator();
+      const volume = context.createGain();
+      oscillator.type = "sine";
+      oscillator.frequency.setValueAtTime(frequency, toneStart);
+      volume.gain.setValueAtTime(0.0001, toneStart);
+      volume.gain.exponentialRampToValueAtTime(0.08, toneStart + 0.02);
+      volume.gain.exponentialRampToValueAtTime(0.0001, toneStart + 0.12);
+      oscillator.connect(volume);
+      volume.connect(context.destination);
+      oscillator.start(toneStart);
+      oscillator.stop(toneStart + 0.13);
+    });
+  };
+  if (context.state === "running") {
+    play();
+  } else {
+    void context.resume().then(play).catch((error: unknown) => {
+      cameraError.textContent = `Audio cue unavailable: ${errorMessage(error, "check browser sound settings.")}`;
+    });
+  }
 }
 
 function setLoading(loading: boolean, message = "") {
@@ -339,16 +393,30 @@ async function toggleCamera() {
 }
 
 function extractIdNumber(text: string): string {
-  const lines = text.toUpperCase().split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
-  const idLabel = /\b(?:ID\s*(?:NO\.?|NUMBER)|IDENTITY\s*(?:NO\.?|NUMBER)|NATIONAL\s*ID)\b/u;
+  const lines = text.toUpperCase().replace(/[^\w\s:.-]/gu, " ").split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
+  const idLabel = /\b(?:ID\s*(?:NO\.?|N0\.?|NUMBER)|IDENTITY\s*(?:NO\.?|N0\.?|NUMBER)|NATIONAL\s*ID|SERIAL\s*(?:NO\.?|N0\.?|NUMBER))\b/u;
+  const normalizeDigits = (value: string): string => value
+    .replace(/[OQ|]/gu, "0")
+    .replace(/[IL!]/gu, "1")
+    .replace(/S/gu, "5")
+    .replace(/B/gu, "8")
+    .replace(/[^0-9]/gu, "");
   for (let index = 0; index < lines.length; index += 1) {
     if (idLabel.test(lines[index])) {
-      const current = lines[index].match(/\b\d{6,12}\b/u)?.[0];
-      const next = lines[index + 1]?.match(/\b\d{6,12}\b/u)?.[0];
-      if (current || next) return current ?? next ?? "";
+      const region = [lines[index], lines[index + 1] ?? "", lines[index + 2] ?? ""].join(" ");
+      const candidates = region.match(/[A-Z0-9][A-Z0-9\s-]{5,11}[A-Z0-9]/gu) ?? [];
+      for (const candidate of candidates) {
+        const digits = normalizeDigits(candidate);
+        if (/^\d{6,12}$/u.test(digits)) return digits;
+      }
     }
   }
-  return text.match(/\b\d{7,9}\b/u)?.[0] ?? "";
+  const candidates = text.toUpperCase().match(/\b[A-Z0-9][A-Z0-9\s-]{5,11}[A-Z0-9]\b/gu) ?? [];
+  for (const candidate of candidates) {
+    const digits = normalizeDigits(candidate);
+    if (/^\d{7,9}$/u.test(digits)) return digits;
+  }
+  return "";
 }
 
 function cleanName(value: string): string {
@@ -367,11 +435,11 @@ function cleanName(value: string): string {
 function extractName(text: string): string {
   const lines = text.toUpperCase().split(/\r?\n/u).map((line) => line.trim()).filter(Boolean);
   const parts: string[] = [];
-  const nameLabel = /^(?:FULL\s+)?NAME(?:\s+OF\s+(?:HOLDER|CARDHOLDER))?|SURNAME|OTHER\s+NAMES?\b/u;
+  const nameLabel = /^(?:(?:FULL|GIVEN|OTHER|FIRST|FAMILY)\s+)?(?:NAME|NAMES)(?:\s+OF\s+(?:HOLDER|CARDHOLDER))?|^(?:SURNAME|FAMILY\s+NAME|GIVEN\s+NAME)\b/u;
   for (let index = 0; index < lines.length; index += 1) {
-    const match = lines[index].match(/^(?:(?:FULL\s+)?NAME(?:\s+OF\s+(?:HOLDER|CARDHOLDER))?|SURNAME|OTHER\s+NAMES?)\s*[:\-]?\s*(.*)$/u);
+    const match = lines[index].match(/^((?:(?:FULL|GIVEN|OTHER|FIRST|FAMILY)\s+)?(?:NAME|NAMES)(?:\s+OF\s+(?:HOLDER|CARDHOLDER))?|SURNAME|FAMILY\s+NAME|GIVEN\s+NAME)\s*[:\-]?\s*(.*)$/u);
     if (match) {
-      const value = cleanName(match[1]);
+      const value = cleanName(match[2]);
       const next = cleanName(lines[index + 1] ?? "");
       if (value) parts.push(value);
       else if (next && nameLabel.test(lines[index])) parts.push(next);
@@ -459,8 +527,9 @@ function renderPresentPeople() {
 
 async function getOcrWorker(): Promise<OcrWorker> {
   if (worker) return worker;
+  if (workerPromise) return workerPromise;
   if (!window.Tesseract?.createWorker) throw new Error("The on-device text reader could not be loaded. Refresh the page and try again.");
-  const ocrWorker = await window.Tesseract.createWorker("eng", 1, {
+  workerPromise = window.Tesseract.createWorker("eng", 1, {
     workerPath: "/vendor/worker.min.js",
     corePath: "/vendor/tesseract-core",
     langPath: "/vendor",
@@ -472,22 +541,73 @@ async function getOcrWorker(): Promise<OcrWorker> {
         scanProgress.textContent = "Preparing secure, on-device scanner…";
       }
     },
+  }).then((ocrWorker) => {
+    worker = ocrWorker;
+    workerPromise = undefined;
+    return ocrWorker;
+  }).catch((error) => {
+    workerPromise = undefined;
+    throw error;
   });
-  worker = ocrWorker;
-  return ocrWorker;
+  return workerPromise;
+}
+
+async function prepareOcrImage(image: Blob): Promise<Blob> {
+  const bitmap = await createImageBitmap(image);
+  try {
+    const scale = Math.min(2, 2400 / Math.max(bitmap.width, bitmap.height));
+    const canvas = getElement("capture-canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw new Error("Could not prepare the card photo for text reading.");
+    context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    for (let index = 0; index < pixels.data.length; index += 4) {
+      const gray = pixels.data[index] * 0.299 + pixels.data[index + 1] * 0.587 + pixels.data[index + 2] * 0.114;
+      const contrasted = Math.max(0, Math.min(255, (gray - 128) * 1.25 + 128));
+      pixels.data[index] = contrasted;
+      pixels.data[index + 1] = contrasted;
+      pixels.data[index + 2] = contrasted;
+    }
+    context.putImageData(pixels, 0, 0);
+    return await new Promise<Blob>((resolve, reject) => {
+      canvas.toBlob((blob) => blob
+        ? resolve(blob)
+        : reject(new Error("Could not prepare the card photo for text reading.")), "image/jpeg", 0.95);
+    });
+  } finally {
+    bitmap.close();
+  }
 }
 
 async function readCard(image: Blob) {
   cameraError.textContent = "";
+  primeScanAudio();
   reviewForm.hidden = true;
   pendingPhoto = undefined;
   setLoading(true);
   try {
     pendingPhoto = await compressPhoto(image);
     const reader = await getOcrWorker();
-    const result = await reader.recognize(pendingPhoto);
-    const idNumber = extractIdNumber(result.data.text);
-    const name = extractName(result.data.text);
+    const ocrImage = await prepareOcrImage(pendingPhoto);
+    let result = await reader.recognize(ocrImage, {
+      tessedit_pageseg_mode: "6",
+      preserve_interword_spaces: "1",
+      tessedit_do_invert: "0",
+    });
+    let idNumber = extractIdNumber(result.data.text);
+    let name = extractName(result.data.text);
+    if (!idNumber || !name) {
+      const sparseResult = await reader.recognize(ocrImage, {
+        tessedit_pageseg_mode: "11",
+        preserve_interword_spaces: "1",
+        tessedit_do_invert: "0",
+      });
+      result = sparseResult;
+      idNumber = extractIdNumber(sparseResult.data.text) || idNumber;
+      name = extractName(sparseResult.data.text) || name;
+    }
     getElement("owner-name").value = name;
     getElement("id-number").value = idNumber;
     presentSearch.value = "";
@@ -504,10 +624,12 @@ async function readCard(image: Blob) {
     reviewForm.scrollIntoView({ behavior: "smooth", block: "nearest" });
     getElement("owner-name").focus({ preventScroll: true });
     if (!name || !idNumber) {
+      playScanCue(false);
       showToast("Some details weren’t read. Verify them manually or choose a person already checked in.");
     }
   } catch (error) {
     pendingPhoto = undefined;
+    playScanCue(false);
     cameraError.textContent = errorMessage(error, "The card could not be read. Try a clearer, well-lit photo.");
   } finally {
     setLoading(false);
@@ -520,14 +642,37 @@ async function captureCard() {
     return;
   }
   const canvas = getElement("capture-canvas");
-  canvas.width = cameraVideo.videoWidth;
-  canvas.height = cameraVideo.videoHeight;
+  const frame = getElement("camera-frame").getBoundingClientRect();
+  const stageRect = getElement("camera-stage").getBoundingClientRect();
+  const sourceWidth = cameraVideo.videoWidth;
+  const sourceHeight = cameraVideo.videoHeight;
+  const scale = Math.max(stageRect.width / sourceWidth, stageRect.height / sourceHeight);
+  const renderedWidth = sourceWidth * scale;
+  const renderedHeight = sourceHeight * scale;
+  const offsetX = (stageRect.width - renderedWidth) / 2;
+  const offsetY = (stageRect.height - renderedHeight) / 2;
+  const cropLeft = Math.max(0, (frame.left - stageRect.left - offsetX) / scale);
+  const cropTop = Math.max(0, (frame.top - stageRect.top - offsetY) / scale);
+  const cropRight = Math.min(sourceWidth, (frame.right - stageRect.left - offsetX) / scale);
+  const cropBottom = Math.min(sourceHeight, (frame.bottom - stageRect.top - offsetY) / scale);
+  canvas.width = Math.max(1, Math.round(cropRight - cropLeft));
+  canvas.height = Math.max(1, Math.round(cropBottom - cropTop));
   const context = canvas.getContext("2d");
   if (!context) {
     cameraError.textContent = "Could not capture an image. Please try again.";
     return;
   }
-  context.drawImage(cameraVideo, 0, 0, canvas.width, canvas.height);
+  context.drawImage(
+    cameraVideo,
+    cropLeft,
+    cropTop,
+    cropRight - cropLeft,
+    cropBottom - cropTop,
+    0,
+    0,
+    canvas.width,
+    canvas.height,
+  );
   const image = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
   if (!image) {
     cameraError.textContent = "Could not capture an image. Please try again.";
@@ -784,6 +929,7 @@ reviewForm.addEventListener("submit", async (event) => {
     reviewForm.reset();
     pendingPhoto = undefined;
     reviewForm.hidden = true;
+    playScanCue(true);
     showToast(`${result.action === "IN" ? "Arrival" : "Departure"} recorded for ${result.name}. ${result.photoSide === "FRONT" ? "Front" : "Back"} photo saved for 30 days.`);
     await refreshVisits();
   } catch (error) {
